@@ -92,6 +92,12 @@ local split = {
     pre_template_text = nil,   -- Snapshot of buffer before browsing templates (restored on return to 0)
     glass_enabled     = false, -- Live Glass HUD translucency toggle (in-sim decoration = 3 only)
     glass_opacity     = 85,    -- Glass HUD backdrop opacity percentage (25..95)
+    wnd_x             = nil,   -- Persisted in-sim window left edge (boxels)
+    wnd_y             = nil,   -- Persisted in-sim window bottom edge (boxels)
+    wnd_w             = nil,   -- Persisted in-sim window width (boxels)
+    wnd_h             = nil,   -- Persisted in-sim window height (boxels)
+    geom_dirty_at     = nil,   -- Debounce timestamp for saving drag/resize/zoom prefs
+    saved_zoom_pct    = nil,   -- Last persisted zoom_pct for debounced saving
 }
 
 -- Shared Theme Preset State (5 ImGee Themes)
@@ -190,6 +196,33 @@ local function load_prefs()
             if num then
                 split.glass_opacity = math.max(25, math.min(95, math.floor(num + 0.5)))
             end
+        elseif k == "wnd_x" then
+            local num = tonumber(v)
+            if num then split.wnd_x = math.floor(num + 0.5) end
+        elseif k == "wnd_y" then
+            local num = tonumber(v)
+            if num then split.wnd_y = math.floor(num + 0.5) end
+        elseif k == "wnd_w" then
+            local num = tonumber(v)
+            if num then split.wnd_w = math.floor(num + 0.5) end
+        elseif k == "wnd_h" then
+            local num = tonumber(v)
+            if num then split.wnd_h = math.floor(num + 0.5) end
+        elseif k == "zoom_pct" then
+            local num = tonumber(v)
+            if num then
+                local pt = math.max(8, math.min(32, math.floor((num / 100.0) * 16.0 + 0.5)))
+                content_zoom = pt / 16.0
+                zoom_pct = math.floor(content_zoom * 100.0 + 0.5)
+            end
+        elseif k == "theme_idx" then
+            local num = tonumber(v)
+            if num and _G.FWL_ACTIVE_THEME_IDX == nil then
+                local ti = math.floor(num + 0.5)
+                if ti >= 0 and ti <= 4 then
+                    _G.FWL_ACTIVE_THEME_IDX = ti
+                end
+            end
         end
     end
     f:close()
@@ -200,6 +233,17 @@ local function save_prefs()
     if not f then return end
     f:write("glass_enabled=" .. (split.glass_enabled and "1" or "0") .. "\n")
     f:write("glass_opacity=" .. tostring(split.glass_opacity) .. "\n")
+    if split.wnd_x and split.wnd_y and split.wnd_w and split.wnd_h then
+        f:write("wnd_x=" .. tostring(split.wnd_x) .. "\n")
+        f:write("wnd_y=" .. tostring(split.wnd_y) .. "\n")
+        f:write("wnd_w=" .. tostring(split.wnd_w) .. "\n")
+        f:write("wnd_h=" .. tostring(split.wnd_h) .. "\n")
+    end
+    f:write("zoom_pct=" .. tostring(zoom_pct) .. "\n")
+    split.saved_zoom_pct = zoom_pct
+    if _G.FWL_ACTIVE_THEME_IDX ~= nil then
+        f:write("theme_idx=" .. tostring(_G.FWL_ACTIVE_THEME_IDX) .. "\n")
+    end
     f:close()
 end
 
@@ -1215,6 +1259,7 @@ local function md_editor_render_content(wnd, using_chrome, is_popped, is_vr)
             _G.FWL_ACTIVE_THEME_IDX = active_theme_idx
             apply_theme(active_theme_idx)
             current_applied_theme_idx = active_theme_idx
+            save_prefs()
         end
     else
         local cur_name = theme_names[active_theme_idx + 1] or "Charcoal (Default)"
@@ -1223,6 +1268,7 @@ local function md_editor_render_content(wnd, using_chrome, is_popped, is_vr)
             _G.FWL_ACTIVE_THEME_IDX = active_theme_idx
             apply_theme(active_theme_idx)
             current_applied_theme_idx = active_theme_idx
+            save_prefs()
         end
     end
     if show_tooltip then
@@ -1966,12 +2012,40 @@ function md_editor_on_build(wnd, x, y)
     end
 
     local using_chrome = false
-    if float_wnd_begin_chrome_body then
+    if float_wnd_begin_chrome_body and float_wnd_set_glass then
         if not float_wnd_begin_chrome_body(wnd, "Cockpit Notes v" .. COCKPIT_NOTES_VERSION, true) then
             float_wnd_end_chrome_body()
             return
         end
         using_chrome = true
+    end
+
+    -- Track in-sim window drag/resize and persist debounced (~0.8s after motion stops)
+    if (not is_popped) and (not is_vr) and float_wnd_get_geometry then
+        local l, t, r, b = float_wnd_get_geometry(wnd)
+        if l and t and r and b and r > l and t > b then
+            local cw = math.floor((r - l) + 0.5)
+            local ch = math.floor((t - b) + 0.5)
+            local cx = math.floor(l + 0.5)
+            local cy = math.floor(b + 0.5)
+            if cx ~= split.wnd_x or cy ~= split.wnd_y or cw ~= split.wnd_w or ch ~= split.wnd_h then
+                split.wnd_x = cx
+                split.wnd_y = cy
+                split.wnd_w = cw
+                split.wnd_h = ch
+                split.geom_dirty_at = os.clock()
+            end
+        end
+    end
+    if split.saved_zoom_pct == nil then
+        split.saved_zoom_pct = zoom_pct
+    elseif zoom_pct ~= split.saved_zoom_pct then
+        split.saved_zoom_pct = zoom_pct
+        split.geom_dirty_at = os.clock()
+    end
+    if split.geom_dirty_at and (os.clock() - split.geom_dirty_at) >= 0.8 then
+        split.geom_dirty_at = nil
+        save_prefs()
     end
 
     if imgui.SetWindowFontScale then
@@ -1990,21 +2064,22 @@ function md_editor_on_build(wnd, x, y)
     end
 end
 
-local saved_wnd_x = nil
-local saved_wnd_y = nil
-local saved_wnd_w = nil
-local saved_wnd_h = nil
-
 local function capture_window_geometry()
     if editor_wnd and float_wnd_get_geometry then
-        local l, t, r, b = float_wnd_get_geometry(editor_wnd)
-        if r and b and r > l and t > b then
-            saved_wnd_w = r - l
-            saved_wnd_h = t - b
-            saved_wnd_x = l
-            saved_wnd_y = b
+        local is_popped = (float_wnd_is_popped and float_wnd_is_popped(editor_wnd)) or false
+        local is_vr = (float_wnd_is_vr and float_wnd_is_vr(editor_wnd)) or false
+        if (not is_popped) and (not is_vr) then
+            local l, t, r, b = float_wnd_get_geometry(editor_wnd)
+            if l and t and r and b and r > l and t > b then
+                split.wnd_w = math.floor((r - l) + 0.5)
+                split.wnd_h = math.floor((t - b) + 0.5)
+                split.wnd_x = math.floor(l + 0.5)
+                split.wnd_y = math.floor(b + 0.5)
+            end
         end
     end
+    split.geom_dirty_at = nil
+    save_prefs()
 end
 
 function md_editor_on_close(wnd)
@@ -2025,23 +2100,37 @@ function show_cockpit_notes()
         screen_w, screen_h = XPLMGetScreenSize()
     end
 
-    local wnd_w = saved_wnd_w or 980
-    local wnd_h = saved_wnd_h or 470
-    local wnd_x = saved_wnd_x or math.max(30, math.floor((screen_w - wnd_w) * 0.10) + 200)
-    local wnd_y = saved_wnd_y or math.max(40, math.floor((screen_h - wnd_h) * 0.15))
+    local min_w, min_h = 780, 280
+    local max_w = math.max(min_w, screen_w - 20)
+    local max_h = math.max(min_h, screen_h - 40)
+    local wnd_w = math.max(min_w, math.min(max_w, split.wnd_w or 980))
+    local wnd_h = math.max(min_h, math.min(max_h, split.wnd_h or 470))
+    local has_saved_pos = (split.wnd_x ~= nil and split.wnd_y ~= nil)
+    local wnd_x = split.wnd_x or math.max(30, math.floor((screen_w - wnd_w) * 0.10) + 200)
+    local wnd_y = split.wnd_y or math.max(40, math.floor((screen_h - wnd_h) * 0.15))
+
+    -- Clamp inside current monitor bounds so window never spawns off-screen
+    wnd_x = math.max(10, math.min(math.max(10, screen_w - wnd_w - 10), wnd_x))
+    wnd_y = math.max(10, math.min(math.max(10, screen_h - wnd_h - 20), wnd_y))
 
     -- Decoration 3 = xplm_WindowDecorationSelfDecoratedResizable (sleek self-decorated glass-capable window)
-    -- Falls back cleanly to legacy decoration = 1 on older FlyWithLua builds.
-    local deco_mode = (float_wnd_begin_chrome_body and 3) or 1
+    -- Require both float_wnd_begin_chrome_body AND float_wnd_set_glass so FlyWithLua v2.8.24.2
+    -- (which predates the 17px resize inset & Pop-In dock button) stays safely on decoration = 1.
+    local deco_mode = (float_wnd_begin_chrome_body and float_wnd_set_glass and 3) or 1
     editor_wnd = float_wnd_create(wnd_w, wnd_h, deco_mode, true)
     if float_wnd_set_glass then
         float_wnd_set_glass(editor_wnd, split.glass_enabled, split.glass_opacity / 100.0)
     end
-    if saved_wnd_x and saved_wnd_y and float_wnd_set_geometry then
-        float_wnd_set_geometry(editor_wnd, saved_wnd_x, saved_wnd_y + wnd_h, saved_wnd_x + wnd_w, saved_wnd_y)
+    if has_saved_pos and float_wnd_set_geometry then
+        float_wnd_set_geometry(editor_wnd, wnd_x, wnd_y + wnd_h, wnd_x + wnd_w, wnd_y)
     else
         float_wnd_set_position(editor_wnd, wnd_x, wnd_y)
     end
+    split.wnd_x = wnd_x
+    split.wnd_y = wnd_y
+    split.wnd_w = wnd_w
+    split.wnd_h = wnd_h
+    split.geom_dirty_at = nil
     float_wnd_set_title(editor_wnd, "Cockpit Notes v" .. COCKPIT_NOTES_VERSION)
     float_wnd_set_imgui_builder(editor_wnd, "md_editor_on_build")
     float_wnd_set_onclose(editor_wnd, "md_editor_on_close")

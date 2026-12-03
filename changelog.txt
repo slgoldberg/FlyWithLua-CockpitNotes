@@ -16,7 +16,11 @@ Version 1.2.0 (Modern Self-Decorated Chrome & Live Glass HUD)
   overlaps the chrome [Pop-In / Dock] button when popped out into an OS window,
   and hid the duplicate inline title while in-sim chrome displays Row 1.
 - Added lightweight preference persistence (cockpit_notes_prefs.ini) so your
-  Glass HUD toggle and opacity setting stick across sessions.
+  window position & size (debounced ~0.8s after drag/resize + on close, clamped
+  to monitor bounds on reopen), Glass HUD toggle & opacity, theme, and zoom
+  stick across X-Plane restarts and script reloads.
+- Guarded decoration = 3 on both float_wnd_begin_chrome_body AND
+  float_wnd_set_glass so FlyWithLua v2.8.24.2 stays safely on decoration = 1.
 
 Version 1.1.1 (Latest Channel - Templates SelectPulldown Fix)
 --------------------------------------------------------------------------------
