@@ -1,8 +1,8 @@
-CockpitNotes.lua|988580228
-changelog.txt|4041574060
+CockpitNotes.lua|1189952000
+changelog.txt|4235160297
 notes/cockpit_notes.md|-1
 notes/diversion_briefing.md|-1
 notes/fuel_and_weight.md|-1
 notes/ifr_navlog.md|-1
 notes/metar_taf_scratchpad.md|-1
-readme.txt|365915967
+readme.txt|1852992677
