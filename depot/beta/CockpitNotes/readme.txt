@@ -3,7 +3,7 @@ FlyWithLua CockpitNotes (v1.2.0)
 ================================================================================
 An interactive in-cockpit Markdown scratchpad and flight notes system for
 X-Plane 12 and X-Plane 11 flight operations (requires FlyWithLua 2.8.23+;
-self-decorated Glass HUD chrome supported on FlyWithLua 2.8.24+).
+self-decorated Glass HUD chrome supported on FlyWithLua 2.8.25+).
 
 Features:
 - Modern self-decorated window chrome (decoration = 3) with live Glass HUD
