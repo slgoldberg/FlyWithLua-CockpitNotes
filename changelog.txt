@@ -4,6 +4,11 @@ FlyWithLua CockpitNotes - Changelog
 
 Version 1.2.0 (Modern Self-Decorated Chrome & Live Glass HUD)
 --------------------------------------------------------------------------------
+NOTE: Modern self-decorated chrome and Glass HUD require FlyWithLua v2.8.25+
+(coming soon). On FlyWithLua v2.8.24.2 and earlier, CockpitNotes safely stays
+on classic window chrome while window position/size, zoom, and theme
+persistence work immediately.
+
 - Upgraded from X-Plane's legacy opaque Maps-style frame (decoration = 1) to
   FlyWithLua's modern self-decorated, resizable canvas (decoration = 3 via
   float_wnd_begin_chrome_body / float_wnd_end_chrome_body), with graceful
