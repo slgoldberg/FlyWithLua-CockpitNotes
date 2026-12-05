@@ -2306,6 +2306,8 @@ if USE_MANAGED_LUIGEE then
         placement     = "center",
         resizable     = true,
         visible       = false,
+        min_zoom      = 0.50,
+        max_zoom      = 2.00,
         scale_on_zoom = false,
         command       = "FlyWithLua/CockpitNotes/toggle",
         command_desc  = "Toggle Cockpit Notes & Scratchpad window",
