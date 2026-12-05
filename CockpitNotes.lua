@@ -2308,7 +2308,7 @@ if USE_MANAGED_LUIGEE then
         visible       = false,
         min_zoom      = 0.50,
         max_zoom      = 2.00,
-        scale_on_zoom = false,
+        scale_on_zoom = true,
         command       = "FlyWithLua/CockpitNotes/toggle",
         command_desc  = "Toggle Cockpit Notes & Scratchpad window",
         macro         = "Cockpit Notes: Toggle",
