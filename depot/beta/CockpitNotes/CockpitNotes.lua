@@ -14,7 +14,8 @@ if not SUPPORTS_FLOATING_WINDOWS then
 end
 
 -- Anchor script directory at boot so get_notes_dir() never decays to root Scripts/
-local COCKPIT_NOTES_VERSION = "1.2.0"
+local COCKPIT_NOTES_VERSION = "1.3.0"
+local USE_MANAGED_LUIGEE    = (create_luigee_window ~= nil)
 local SCRIPT_BASE_DIR = (CURRENT_SCRIPT_DIRECTORY and #CURRENT_SCRIPT_DIRECTORY > 0) and CURRENT_SCRIPT_DIRECTORY or "FlyWithLua/Scripts/CockpitNotes"
 
 -- ----------------------------------------------------------------------------
@@ -98,6 +99,7 @@ local split = {
     wnd_h             = nil,   -- Persisted in-sim window height (boxels)
     geom_dirty_at     = nil,   -- Debounce timestamp for saving drag/resize/zoom prefs
     saved_zoom_pct    = nil,   -- Last persisted zoom_pct for debounced saving
+    open_about_modal  = false, -- Cross-scope trigger for opening About modal from managed on_footer
 }
 
 -- Shared Theme Preset State (5 ImGee Themes)
@@ -247,7 +249,9 @@ local function save_prefs()
     f:close()
 end
 
-load_prefs()
+if not USE_MANAGED_LUIGEE then
+    load_prefs()
+end
 
 local current_filename = "cockpit_notes.md"
 local current_note_file = current_filename -- Synced alias for backwards compatibility
@@ -311,7 +315,7 @@ local about_markdown_text = "# FlyWithLua Cockpit Notes\n<badge green>v" .. COCK
 ---
 
 ### Key Capabilities
-* **Self-Decorated Chrome & Live Glass HUD:** Uses modern `decoration = 3` self-decorated window chrome (`float_wnd_begin_chrome_body` / `float_wnd_set_glass`) with live Glass translucency (`25%-95%`), right-drag anywhere, clean `17px` resize-safe margins, and seamless Pop-Out / Pop-In geometry restore (with automatic fallback on older FlyWithLua builds).
+* **Managed Panel Chrome & Live Glass HUD:** Runs on FlyWithLua v2.8.25's `create_luigee_window({ chrome = "panel" })` with Row-1 drag bar + Pop-Out/Pop-In, Row-2 Theme / Glass HUD / Zoom + `[Fit]` proportional window scaling (`50%-200%`), automatic compact gear collapse `< 500px`, and full persistence -- with graceful legacy fallback on FlyWithLua v2.8.24.2 and earlier.
 * **Interactive GFM Tables:** Standard GitHub Flavored Markdown tables (`| Col 1 | Col 2 |`) with drag-resizable column dividers, right-border table width adjustment, and column sorting.
 * **Async Remote Images & Badges:** Non-blocking background worker threads for `![Badge](https://img.shields.io/...)` badges and online diagrams without sim frame drops.
 * **Procedural Vector Icons & Annunciators:** Native zero-font vector icons (`<icon blue plane />`, `:check:`, `#[^](ICON_CARET_UP)`, `↺`, `▲`) and live annunciator capsules (`<pill icon=plane>...</pill>`).
@@ -815,12 +819,19 @@ local function wrap_or_insert(prefix, suffix, default_text, is_line_prefix)
 end
 
 local function sync_window_note_base_dir(full_path_or_nil)
-    if not editor_wnd or not imgui.MD or not imgui.MD.SetWindowBaseDir then return end
+    if not editor_wnd then return end
+    if USE_MANAGED_LUIGEE and editor_wnd.set_title and current_filename then
+        editor_wnd:set_title("Cockpit Notes v" .. COCKPIT_NOTES_VERSION .. "  --  " .. current_filename)
+    end
+    if not imgui.MD or not imgui.MD.SetWindowBaseDir then return end
+    -- Unwrap managed LuiGee window table ({ _ptr = lightuserdata }) for SetWindowBaseDir
+    local raw_wnd = (type(editor_wnd) == "table" and editor_wnd._ptr) or editor_wnd
+    if not raw_wnd then return end
     if full_path_or_nil and #full_path_or_nil > 0 then
         local parent_dir = full_path_or_nil:match("^(.*[/\\])")
-        imgui.MD.SetWindowBaseDir(editor_wnd, parent_dir)
+        imgui.MD.SetWindowBaseDir(raw_wnd, parent_dir)
     else
-        imgui.MD.SetWindowBaseDir(editor_wnd, nil)
+        imgui.MD.SetWindowBaseDir(raw_wnd, nil)
     end
 end
 
@@ -1010,7 +1021,7 @@ local function render_copy_button(btn_id, text_to_copy)
     if is_copied then
         imgui.PushStyleColor(ImGuiCol_Button, 0.15, 0.55, 0.25, 1.0)
     end
-    local clicked = imgui.Button(label .. "##" .. btn_id)
+    local clicked = imgui.Button(label .. "###" .. btn_id)
     if is_copied then
         imgui.PopStyleColor()
     end
@@ -1042,9 +1053,28 @@ end
 
 -- ----------------------------------------------------------------------------
 -- Bottom Status Bar with Directional Blossoming Quick Actions Popup
+-- (Used directly in legacy mode, and via on_footer in create_luigee_window mode)
 -- ----------------------------------------------------------------------------
-local function render_bottom_status_bar(avail_w)
-    imgui.Separator()
+local function render_bottom_status_bar(avail_w, is_managed_footer)
+    if not is_managed_footer then
+        imgui.Separator()
+    end
+
+    if is_managed_footer then
+        local about_clicked = false
+        if imgui.SmallButtonLink then
+            about_clicked = imgui.SmallButtonLink("About##cn_about_footer")
+        elseif imgui.SmallButton then
+            about_clicked = imgui.SmallButton("About##cn_about_footer")
+        else
+            about_clicked = imgui.Button("About##cn_about_footer")
+        end
+        if about_clicked then
+            split.open_about_modal = true
+        end
+        show_tooltip("**About Cockpit Markdown Scratchpad**\n\nView features, version, and library credits.")
+        imgui.SameLine(0, 8)
+    end
 
     if imgui.AlignTextToFramePadding then
         imgui.AlignTextToFramePadding()
@@ -1057,22 +1087,54 @@ local function render_bottom_status_bar(avail_w)
         num_lines = num_lines + 1
     end
 
-    local zoom_pct = math.floor(content_zoom * 100.0 + 0.5)
+    local cur_zoom_pct = math.floor(content_zoom * 100.0 + 0.5)
     local status_str = string.format("Note: %s  |  %d lines  |  %d chars  |  Zoom: %d%%",
-        current_filename, num_lines, num_chars, zoom_pct)
+        current_filename, num_lines, num_chars, cur_zoom_pct)
 
     imgui.TextDisabled(status_str)
 
-    -- Right-aligned Quick Actions button
+    -- Right-aligned Quick Actions button (use content-region coordinates so 17px chrome inset is respected)
     local btn_label = "Quick Actions <icon caret-up />##btnQuickActions"
     local btn_w = 145
-    local win_w = (imgui.GetWindowWidth and imgui.GetWindowWidth()) or avail_w
-    local right_x = win_w - btn_w - 20
+    imgui.SameLine(0, 8)
     local cur_x = (imgui.GetCursorPosX and imgui.GetCursorPosX()) or 0
+    local rem_w = (imgui.GetContentRegionAvail and imgui.GetContentRegionAvail()) or ((avail_w or 800) - cur_x)
+    local right_x = cur_x + rem_w - btn_w
+
+    -- Transient Save/Load status badge in managed footer (since managed mode omits the legacy top bar)
+    if is_managed_footer and os.time() - save_status_time < 3 and #save_status_msg > 0 then
+        local msg_w = 140
+        if imgui.CalcTextSize then
+            local tw = imgui.CalcTextSize(save_status_msg)
+            msg_w = tw + 24
+        end
+        local badge_x = right_x - msg_w - 10
+        if badge_x > cur_x + 4 then
+            if imgui.SetCursorPosX then
+                imgui.SetCursorPosX(badge_x)
+            else
+                imgui.SameLine(badge_x)
+            end
+            if imgui.Badge then
+                local variant = save_status_msg:match("^Error") and "danger" or "success"
+                imgui.Badge(save_status_msg, variant)
+            else
+                imgui.TextColored(0.2, 0.8, 0.2, 1.0, save_status_msg)
+            end
+            if #save_status_path > 0 then
+                show_tooltip("**File Path:**\n`" .. save_status_path .. "`")
+            end
+            imgui.SameLine(0, 6)
+            cur_x = (imgui.GetCursorPosX and imgui.GetCursorPosX()) or cur_x
+        end
+    end
+
     if right_x > cur_x then
-        imgui.SameLine(right_x)
-    else
-        imgui.SameLine()
+        if imgui.SetCursorPosX then
+            imgui.SetCursorPosX(right_x)
+        else
+            imgui.SameLine(right_x)
+        end
     end
 
     local btn_clicked = false
@@ -1187,7 +1249,13 @@ end
 -- ----------------------------------------------------------------------------
 -- Internal Render Routine (Protected by pcall)
 -- ----------------------------------------------------------------------------
-local function md_editor_render_content(wnd, using_chrome, is_popped, is_vr)
+local function md_editor_render_content(wnd, using_chrome, is_popped, is_vr, is_managed)
+    -- In managed create_luigee_window mode, keep CockpitNotes' own toolbars at crisp 1.0x
+    -- while editor & live preview panes scale cleanly with wnd:get_zoom().
+    if is_managed and imgui.SetWindowFontScale then
+        imgui.SetWindowFontScale(1.0)
+    end
+
     local avail_w, avail_h = imgui.GetContentRegionAvail()
     if not avail_w or avail_w <= 0 then
         avail_w = 900
@@ -1214,8 +1282,10 @@ local function md_editor_render_content(wnd, using_chrome, is_popped, is_vr)
 
 
     -- ------------------------------------------------------------------------
-    -- TOP BAR: About, Theme, Glass HUD & Zoom (inline title shown when fallback/popped/VR)
+    -- TOP BAR: About, Theme, Glass HUD & Zoom
+    -- (Delegated automatically to create_luigee_window({ chrome = "panel" }) when is_managed)
     -- ------------------------------------------------------------------------
+    if not is_managed then
     local title_in_bar = using_chrome and (not is_popped) and (not is_vr)
     if not title_in_bar then
         if imgui.PushFont then imgui.PushFont("Roboto-Medium-20") end
@@ -1263,7 +1333,7 @@ local function md_editor_render_content(wnd, using_chrome, is_popped, is_vr)
         end
     else
         local cur_name = theme_names[active_theme_idx + 1] or "Charcoal (Default)"
-        if imgui.Button(cur_name .. "##btn_notes_theme") then
+        if imgui.Button(cur_name .. "###btn_notes_theme") then
             active_theme_idx = (active_theme_idx + 1) % 5
             _G.FWL_ACTIVE_THEME_IDX = active_theme_idx
             apply_theme(active_theme_idx)
@@ -1504,20 +1574,24 @@ local function md_editor_render_content(wnd, using_chrome, is_popped, is_vr)
     end
 
     imgui.Separator()
+    end -- if not is_managed
 
     -- Mode Selectors (Left)
     if render_mode_button("  Write  ", view_mode == "Write", "**Write Mode** (Editor Only)\n\nMaximum horizontal and vertical space for drafting notes.") then
         view_mode = "Write"
+        if is_managed and wnd and wnd.set_pref then wnd:set_pref("view_mode", view_mode) end
     end
 
     imgui.SameLine()
     if render_mode_button("  Split View  ", view_mode == "Split", "**Split View** (Side-by-Side)\n\nLive side-by-side editing on the left with instant Markdown preview on the right.") then
         view_mode = "Split"
+        if is_managed and wnd and wnd.set_pref then wnd:set_pref("view_mode", view_mode) end
     end
 
     imgui.SameLine()
     if render_mode_button("  Preview  ", view_mode == "Preview", "**Preview Mode** (Reader Only)\n\nClean reading view displaying formatted Markdown typography, badges, and checklists.") then
         view_mode = "Preview"
+        if is_managed and wnd and wnd.set_pref then wnd:set_pref("view_mode", view_mode) end
     end
 
     -- Persistence & Note File Selector (Right)
@@ -1716,9 +1790,10 @@ local function md_editor_render_content(wnd, using_chrome, is_popped, is_vr)
     -- ------------------------------------------------------------------------
     -- CONTENT PANES: Write, Split, or Preview
     -- ------------------------------------------------------------------------
+    local pane_bottom = is_managed and 0 or -28
     if view_mode == "Write" then
         -- 1. Fullscreen Editor
-        if imgui.BeginChild("FullEditorChild", 0, -28, 1) then
+        if imgui.BeginChild("FullEditorChild", 0, pane_bottom, 1) then
             imgui.TextDisabled("RAW MARKDOWN SOURCE:")
 
             local win_w = (imgui.GetWindowWidth and imgui.GetWindowWidth()) or avail_w
@@ -1786,7 +1861,7 @@ local function md_editor_render_content(wnd, using_chrome, is_popped, is_vr)
 
     elseif view_mode == "Preview" then
         -- 2. Fullscreen Live Rendered Preview
-        if imgui.BeginChild("FullPreviewChild", 0, -28, 1) then
+        if imgui.BeginChild("FullPreviewChild", 0, pane_bottom, 1) then
             imgui.TextDisabled("RENDERED MARKDOWN PREVIEW:")
 
             local win_w = (imgui.GetWindowWidth and imgui.GetWindowWidth()) or avail_w
@@ -1813,7 +1888,8 @@ local function md_editor_render_content(wnd, using_chrome, is_popped, is_vr)
     else -- "Split"
         -- 3. Side-by-Side Dual Pane with Draggable Sliding Divider
         local splitter_w = 6
-        local pane_h     = -28
+        local _, rem_pane_h = imgui.GetContentRegionAvail()
+        local pane_h     = math.max(120, (rem_pane_h or 300) + pane_bottom)
         local left_w     = math.max(60, math.min(avail_w - splitter_w - 60, math.floor((avail_w - splitter_w) * split.ratio)))
         local right_w    = avail_w - splitter_w - left_w
 
@@ -1948,9 +2024,19 @@ local function md_editor_render_content(wnd, using_chrome, is_popped, is_vr)
     end
 
     -- ------------------------------------------------------------------------
-    -- BOTTOM STATUS BAR (With Directional Blossoming Quick Actions Popup)
+    -- BOTTOM STATUS BAR (Legacy mode; managed mode renders via on_footer)
     -- ------------------------------------------------------------------------
-    render_bottom_status_bar(avail_w)
+    if not is_managed then
+        render_bottom_status_bar(avail_w, false)
+    end
+
+    -- Cross-scope About modal trigger from managed on_footer
+    if split.open_about_modal then
+        split.open_about_modal = false
+        if imgui.OpenPopup then
+            imgui.OpenPopup("About Cockpit Markdown Scratchpad")
+        end
+    end
 
     -- ------------------------------------------------------------------------
     -- IN-COCKPIT FILE DIALOGS (Modal, VR-safe, non-blocking)
@@ -2090,9 +2176,43 @@ function md_editor_on_close(wnd)
 end
 
 -- ----------------------------------------------------------------------------
--- Window Lifecycle (Lazy Startup & In-Cockpit Toggle)
+-- Managed LuiGee Window Callbacks (FlyWithLua v2.8.25+ create_luigee_window)
+-- ----------------------------------------------------------------------------
+local function md_editor_managed_on_build(wnd)
+    content_zoom = (wnd and wnd.get_zoom and wnd:get_zoom()) or 1.0
+    zoom_pct = math.floor(content_zoom * 100.0 + 0.5)
+
+    local is_popped = (wnd and wnd.is_popped and wnd:is_popped()) or false
+    local is_vr = (wnd and wnd.is_vr and wnd:is_vr()) or false
+    local ok, err = pcall(md_editor_render_content, wnd, true, is_popped, is_vr, true)
+    if not ok then
+        imgui.TextUnformatted("Editor UI Error: " .. tostring(err))
+    end
+end
+
+local function md_editor_managed_on_footer(wnd)
+    content_zoom = (wnd and wnd.get_zoom and wnd:get_zoom()) or 1.0
+    zoom_pct = math.floor(content_zoom * 100.0 + 0.5)
+    local avail_w = (imgui.GetContentRegionAvail and imgui.GetContentRegionAvail()) or 800
+    render_bottom_status_bar(avail_w, true)
+end
+
+local function md_editor_managed_on_close(wnd)
+    if wnd and wnd.set_pref then
+        wnd:set_pref("view_mode", view_mode)
+        wnd:set_pref("split_ratio", string.format("%.3f", split.ratio))
+        wnd:set_pref("word_wrap", split.word_wrap and "1" or "0")
+    end
+end
+
+-- ----------------------------------------------------------------------------
+-- Window Lifecycle (Managed create_luigee_window OR Legacy float_wnd_create)
 -- ----------------------------------------------------------------------------
 function show_cockpit_notes()
+    if USE_MANAGED_LUIGEE and editor_wnd and editor_wnd.show then
+        editor_wnd:show()
+        return
+    end
     if editor_wnd then return end
 
     local screen_w, screen_h = 1920, 1080
@@ -2148,6 +2268,10 @@ function show_cockpit_notes()
 end
 
 function hide_cockpit_notes()
+    if USE_MANAGED_LUIGEE and editor_wnd and editor_wnd.hide then
+        editor_wnd:hide()
+        return
+    end
     if editor_wnd then
         capture_window_geometry()
         float_wnd_destroy(editor_wnd)
@@ -2156,6 +2280,10 @@ function hide_cockpit_notes()
 end
 
 function toggle_cockpit_notes()
+    if USE_MANAGED_LUIGEE and editor_wnd and editor_wnd.toggle then
+        editor_wnd:toggle()
+        return
+    end
     if editor_wnd then
         hide_cockpit_notes()
     else
@@ -2164,14 +2292,51 @@ function toggle_cockpit_notes()
 end
 
 -- ----------------------------------------------------------------------------
--- Command & Macro Menu Registration
+-- Managed Window Creation / Command & Macro Menu Registration
 -- ----------------------------------------------------------------------------
-create_command(
-    "FlyWithLua/CockpitNotes/toggle",
-    "Toggle Cockpit Notes & Scratchpad window",
-    "toggle_cockpit_notes()",
-    "",
-    ""
-)
+if USE_MANAGED_LUIGEE then
+    editor_wnd = create_luigee_window({
+        id            = "cockpit_notes",
+        title         = "Cockpit Notes v" .. COCKPIT_NOTES_VERSION .. "  --  " .. current_filename,
+        chrome        = "panel",
+        width         = 980,
+        height        = 560,
+        min_width     = 560,
+        min_height    = 320,
+        placement     = "center",
+        resizable     = true,
+        visible       = false,
+        min_zoom      = 0.50,
+        max_zoom      = 2.00,
+        scale_on_zoom = true,
+        command       = "FlyWithLua/CockpitNotes/toggle",
+        command_desc  = "Toggle Cockpit Notes & Scratchpad window",
+        macro         = "Cockpit Notes: Toggle",
+        on_build      = md_editor_managed_on_build,
+        on_footer     = md_editor_managed_on_footer,
+        on_close      = md_editor_managed_on_close,
+    })
+    -- Restore CockpitNotes-specific custom preferences from managed prefs ini
+    if editor_wnd and editor_wnd.get_pref then
+        local saved_mode = editor_wnd:get_pref("view_mode", "Split")
+        if saved_mode == "Write" or saved_mode == "Split" or saved_mode == "Preview" then
+            view_mode = saved_mode
+        end
+        local saved_ratio = tonumber(editor_wnd:get_pref("split_ratio", "0.50"))
+        if saved_ratio then
+            split.ratio = math.max(0.15, math.min(0.85, saved_ratio))
+        end
+        local saved_wrap = editor_wnd:get_pref("word_wrap", "1")
+        split.word_wrap = (saved_wrap == "1" or saved_wrap == "true")
+    end
+else
+    create_command(
+        "FlyWithLua/CockpitNotes/toggle",
+        "Toggle Cockpit Notes & Scratchpad window",
+        "toggle_cockpit_notes()",
+        "",
+        ""
+    )
 
-add_macro("Cockpit Notes: Toggle", "command_once('FlyWithLua/CockpitNotes/toggle')")
+    add_macro("Cockpit Notes: Toggle", "command_once('FlyWithLua/CockpitNotes/toggle')")
+end
