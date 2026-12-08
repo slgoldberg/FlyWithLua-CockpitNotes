@@ -14,7 +14,7 @@ if not SUPPORTS_FLOATING_WINDOWS then
 end
 
 -- Anchor script directory at boot so get_notes_dir() never decays to root Scripts/
-local COCKPIT_NOTES_VERSION = "1.2.0"
+local COCKPIT_NOTES_VERSION = "1.3.0"
 local USE_MANAGED_LUIGEE    = (create_luigee_window ~= nil)
 local SCRIPT_BASE_DIR = (CURRENT_SCRIPT_DIRECTORY and #CURRENT_SCRIPT_DIRECTORY > 0) and CURRENT_SCRIPT_DIRECTORY or "FlyWithLua/Scripts/CockpitNotes"
 
@@ -315,7 +315,7 @@ local about_markdown_text = "# FlyWithLua Cockpit Notes\n<badge green>v" .. COCK
 ---
 
 ### Key Capabilities
-* **Self-Decorated Chrome & Live Glass HUD:** Uses modern `decoration = 3` self-decorated window chrome (`float_wnd_begin_chrome_body` / `float_wnd_set_glass`) with live Glass translucency (`25%-95%`), right-drag anywhere, clean `17px` resize-safe margins, and seamless Pop-Out / Pop-In geometry restore (with automatic fallback on older FlyWithLua builds).
+* **Managed Panel Chrome & Live Glass HUD:** Runs on FlyWithLua v2.8.25's `create_luigee_window({ chrome = "panel" })` with Row-1 drag bar + Pop-Out/Pop-In, Row-2 Theme / Glass HUD / Zoom + `[Fit]` proportional window scaling (`50%-200%`), automatic compact gear collapse `< 500px`, and full persistence -- with graceful legacy fallback on FlyWithLua v2.8.24.2 and earlier.
 * **Interactive GFM Tables:** Standard GitHub Flavored Markdown tables (`| Col 1 | Col 2 |`) with drag-resizable column dividers, right-border table width adjustment, and column sorting.
 * **Async Remote Images & Badges:** Non-blocking background worker threads for `![Badge](https://img.shields.io/...)` badges and online diagrams without sim frame drops.
 * **Procedural Vector Icons & Annunciators:** Native zero-font vector icons (`<icon blue plane />`, `:check:`, `#[^](ICON_CARET_UP)`, `↺`, `▲`) and live annunciator capsules (`<pill icon=plane>...</pill>`).
@@ -1021,7 +1021,7 @@ local function render_copy_button(btn_id, text_to_copy)
     if is_copied then
         imgui.PushStyleColor(ImGuiCol_Button, 0.15, 0.55, 0.25, 1.0)
     end
-    local clicked = imgui.Button(label .. "##" .. btn_id)
+    local clicked = imgui.Button(label .. "###" .. btn_id)
     if is_copied then
         imgui.PopStyleColor()
     end
@@ -1333,7 +1333,7 @@ local function md_editor_render_content(wnd, using_chrome, is_popped, is_vr, is_
         end
     else
         local cur_name = theme_names[active_theme_idx + 1] or "Charcoal (Default)"
-        if imgui.Button(cur_name .. "##btn_notes_theme") then
+        if imgui.Button(cur_name .. "###btn_notes_theme") then
             active_theme_idx = (active_theme_idx + 1) % 5
             _G.FWL_ACTIVE_THEME_IDX = active_theme_idx
             apply_theme(active_theme_idx)

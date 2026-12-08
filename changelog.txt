@@ -2,6 +2,26 @@
 FlyWithLua CockpitNotes - Changelog
 ================================================================================
 
+Version 1.3.0 (Latest Channel - Managed LuiGee Panel Chrome)
+--------------------------------------------------------------------------------
+- Migrated CockpitNotes to FlyWithLua v2.8.25's opinionated managed window API
+  (`create_luigee_window({ chrome = "panel" })`), delegating Row-1 drag bar,
+  Pop-Out / Pop-In, Row-2 Theme / Glass HUD / Opacity & Saturation, left-aligned
+  Zoom with 0.50s debounced proportional scaling (`scale_on_zoom = true`),
+  `[Fit]` button, 0.06s x 2% VR wand gliding, and `< 500px` compact gear
+  collapse directly to the host chrome.
+- Configured per-window `min_zoom = 0.50` and `max_zoom = 2.00` (50%-200%)
+  while keeping CockpitNotes' own Mode/File and Formatting toolbars crisp at
+  1.0x and scaling the editor and live Markdown preview cleanly with zoom.
+- Moved About, live status readout, transient Save/Load badge, and upward-
+  blossoming Quick Actions menu into the managed fixed-1.0x `on_footer` strip,
+  and updated Row-1 + OS title bar dynamically with the active note filename.
+- Persisted `view_mode`, `split_ratio`, and `word_wrap` via `wnd:get_pref` /
+  `wnd:set_pref` alongside managed Rect / Theme / Glass / Opacity / Zoom prefs.
+- Preserved full automatic fallback to legacy `float_wnd_create` chrome on
+  FlyWithLua v2.8.24.2 and earlier (where `create_luigee_window == nil`).
+- Hardened dynamic-label fallback buttons with triple-hash (`###`) stable IDs.
+
 Version 1.2.0 (Modern Self-Decorated Chrome & Live Glass HUD)
 --------------------------------------------------------------------------------
 NOTE: Modern self-decorated chrome and Glass HUD require FlyWithLua v2.8.25+
